@@ -67,7 +67,7 @@ button:disabled{color:var(--muted);background:transparent;border-color:var(--lin
 .primary:not(:disabled):active{opacity:.88}
 .danger{color:var(--danger)}
 .quiet{background:transparent;border-color:transparent;color:var(--ink)}
-input[type=text],input[type=search],textarea,select{font:400 1.0625rem/1.4 var(--font);color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:5px;min-height:44px;padding:.55rem .75rem;width:100%}
+input[type=text],input[type=search],input[type=date],textarea,select{font:400 1.0625rem/1.4 var(--font);color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:5px;min-height:44px;padding:.55rem .75rem;width:100%}
 textarea{resize:vertical;min-height:120px}
 label.field{display:block;margin-top:1rem}
 label.field>span{display:block;color:var(--muted);margin-bottom:.3rem}
@@ -85,6 +85,11 @@ main{padding-bottom:calc(3rem + env(safe-area-inset-bottom))}
 .strip{background-color:var(--paper);background-image:linear-gradient(var(--g2) 1px,transparent 1px),linear-gradient(90deg,var(--g2) 1px,transparent 1px),linear-gradient(var(--g1) 1px,transparent 1px),linear-gradient(90deg,var(--g1) 1px,transparent 1px);background-size:25px 25px,25px 25px,5px 5px,5px 5px;border-block:1px solid var(--g2);padding:1.4rem 0 .6rem;overflow:hidden}
 .strip h1{font-size:clamp(2rem,7vw,3.4rem);letter-spacing:-.01em;line-height:1.05}
 .strip .sub{margin-top:.4rem;max-width:60ch}
+.heads{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.9rem 2.5rem}
+.until .big{font-size:clamp(2rem,7vw,3.4rem);font-weight:700;line-height:1.05;letter-spacing:-.01em;color:var(--danger)}
+.until .sub{max-width:34ch}
+@media(min-width:700px){.heads>*{flex:1 1 0}.until{text-align:right}.until .sub{margin-left:auto}}
+@media(max-width:699px){.until{order:-1;width:100%}}
 .trace{display:block;width:100%;height:150px;margin-top:.25rem}
 .trace path{fill:none;stroke:var(--trace);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .trace.run{animation:sweep 1.5s linear}
@@ -105,6 +110,9 @@ main{padding-bottom:calc(3rem + env(safe-area-inset-bottom))}
 @media(max-width:640px){.deck{grid-template-columns:minmax(0,1fr) auto;padding:1rem}.deck .row{grid-column:1/-1}.deck .row button{flex:1}}
 .stages{display:flex;height:10px;gap:2px;margin-top:.45rem}
 .stages i{min-width:4px;border-radius:1px}
+.stages .s-new,.legend .s-new{background:var(--field);box-shadow:inset 0 0 0 1px var(--line)}
+.read{display:flex;align-items:center;gap:.8rem;margin-top:.35rem}.read .stages{flex:1;margin:0}.read p{white-space:nowrap;min-width:5.2em;text-align:right}
+.read.big{flex-direction:column-reverse;align-items:stretch;gap:.5rem;margin:0}.read.big .stages{flex:none}.read.big p{text-align:left;font-size:1.125rem}.read.big b{font-size:1.75rem}
 .s-new{background:var(--new)}.s-learning{background:var(--learning)}.s-young{background:var(--young)}.s-mature{background:var(--mature)}
 .legend{display:flex;flex-wrap:wrap;gap:.3rem 1.25rem;list-style:none;padding:0;margin:.8rem 0 0;font-size:.9375rem}
 .legend i{display:inline-block;width:.8em;height:.8em;border-radius:1px;margin-right:.4em;vertical-align:-.05em;border:1px solid rgba(23,38,43,.25)}
@@ -303,6 +311,9 @@ details p{margin-bottom:.6rem;max-width:62ch}
       <label style="font-family:system-ui"><input type="radio" name="font" value="system">This device’s font<small>Acute pyelonephritis</small></label>
     </fieldset>
     <label class="field"><span>Text size on study cards</span><select id="seSize"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option><option value="xl">Extra large</option></select></label>
+    <div class="sec"><h3>Deadline</h3>
+    <label class="field"><span>Count down to this date on the home screen</span><input type="date" id="seDate"></label>
+    <div class="row" style="margin-top:.6rem"><button id="seNoDate" type="button">Remove deadline</button></div></div>
     <div class="sec"><h3>Spaced repetition</h3>
     <label class="field"><span>New cards per day, for each deck or category</span><select id="seNew"><option>5</option><option>10</option><option>20</option><option>30</option><option>50</option><option>100</option><option value="-1">No limit</option></select></label>
     <label class="field"><span>Most cards in one session</span><select id="seLim"><option value="0">All due cards</option><option>20</option><option>50</option><option>100</option><option>200</option></select></label>
@@ -659,7 +670,20 @@ async function render(){
     st ? await startStudy(deck, route.cat) : await deckView(deck, no, route.cat);
   } catch (e){ console.error(e); $('study').hidden = true; $('top').hidden = false; $('view').hidden = false; $('view').innerHTML = `<div class="empty"><h2>Storage isn’t available</h2><p>${esc(friendly(e))}</p><p>Open this page in a normal, non-private browser tab.</p></div>`; }
 }
-const stageBar = s => { const n = Object.values(s).reduce((a,b) => a + b, 0); return n ? `<div class="stages" role="img" aria-label="${Object.entries(s).map(([k,v]) => `${v} ${k}`).join(', ')}">${Object.entries(s).filter(([,v]) => v).map(([k,v]) => `<i class="s-${k}" style="flex:${v}"></i>`).join('')}</div>` : ''; };
+/** Share of cards answered at least once. Rounds down, so 100% means every card. */
+const readPct = c => { const n = c.total - c.fresh; return !n ? 0 : Math.max(1, Math.floor(n / c.total * 100)); };
+const BAR = ['mature', 'young', 'learning', 'new']; // best known first; unread cards are the empty end of the bar
+const stageBar = (c, big) => c.total ? `<div class="read${big ? ' big' : ''}"><div class="stages" role="img" aria-label="${BAR.map(k => `${c.stages[k]} ${k}`).join(', ')}">${BAR.filter(k => c.stages[k]).map(k => `<i class="s-${k}" style="flex:${c.stages[k]}"></i>`).join('')}</div><p class="num"><b>${readPct(c)}%</b> read</p></div>` : '';
+const legend = n => BAR.map(k => `<li><i class="s-${k}"></i>${k === 'new' ? 'Not read yet' : STAGES[k]}${n ? ' ' + fmt(n[k]) : ''}</li>`).join('');
+/* Deadline shown on the home strip. Stored as YYYY-MM-DD; an empty string hides it. */
+const DEADLINE = '2027-05-22';
+function deadlineHTML(iso, unread){
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(iso || ''); if (!m) return '';
+  const left = Date.UTC(m[1], m[2]-1, m[3]) / 86400000 - today(), date = new Date(+m[1], m[2]-1, +m[3]).toLocaleDateString('en-GB', {day:'numeric', month:'long', year:'numeric'});
+  if (left < 0) return `<div class="until"><p>${date} has passed. Set a new deadline in Settings.</p></div>`;
+  const pace = Math.ceil(unread / Math.max(1, left));
+  return `<div class="until"><p class="big">${left ? `${plural(left,'day')} left` : 'Today is the day'}</p><p class="sub">Until ${date}.${unread && left ? ` ${plural(pace,'new card')} a day to read everything by then.` : ''}</p></div>`;
+}
 let swept = false;
 /** One heartbeat per day; the taller the spike, the more reviews fall on that day. */
 function tracePath(v){
@@ -670,18 +694,18 @@ function tracePath(v){
 }
 async function homeView(no){
   const decks = await listDecks(), allow = await newAllowance(), counts = await Promise.all(decks.map(d => deckCounts(d.id, allow)));
-  const nd = innerWidth < 600 ? 7 : 14, ahead = await forecast(decks, nd), h = await history();
+  const nd = innerWidth < 600 ? 7 : 14, ahead = await forecast(decks, nd), h = await history(), until = await getSetting('deadline', DEADLINE);
   if (no !== renderNo) return;
   const due = counts.reduce((a,c) => a + c.due, 0), week = [due, ...ahead], t0 = new Date();
   const facts = [h.today && `${plural(h.today,'answer')} so far today.`, h.recall != null && `You recalled ${h.recall}% of reviews in the last 30 days.`, h.streak > 1 && `${h.streak} days in a row.`].filter(Boolean).join(' ');
-  $('view').innerHTML = (decks.length ? `<section class="strip"><div class="wrap"><h1>${due ? `${plural(due,'card')} due today` : 'Nothing due today'}</h1><p class="sub">${facts || 'Each beat below is a day. Taller beats mean more reviews.'}</p></div>
+  $('view').innerHTML = (decks.length ? `<section class="strip"><div class="wrap heads"><div><h1>${due ? `${plural(due,'card')} due today` : 'Nothing due today'}</h1><p class="sub">${facts || 'Each beat below is a day. Taller beats mean more reviews.'}</p></div>${deadlineHTML(until, counts.reduce((a,c) => a + c.fresh, 0))}</div>
       <svg class="trace${swept ? '' : ' run'}" viewBox="0 0 ${nd*100} 150" preserveAspectRatio="none" aria-hidden="true"><path d="${tracePath(week)}"/></svg>
       <ol class="days" aria-label="Reviews due over the next ${nd} days">${week.map((n,i) => { const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + i); return `<li><b>${fmt(n)}</b>${i ? d.toLocaleDateString('en', {weekday:'short'}) : 'Today'}</li>`; }).join('')}</ol></section>` : '') +
     `<div class="wrap"><div class="pagehead"><h2>Decks</h2><div class="row"><button data-act="import">Import</button><button data-act="new">New deck</button></div></div>` +
-    (decks.length ? `<ul class="decks">${decks.map((d,i) => { const c = counts[i]; return `<li class="deck" data-id="${d.id}"><div><h2><a href="#/deck/${d.id}">${esc(d.name)}</a></h2>${stageBar(c.stages)}<p class="meta num">${plural(c.total,'card')}${d.cats?.length ? ` in ${d.cats.length === 1 ? '1 category' : fmt(d.cats.length) + ' categories'}` : ''}, <span data-use>${bytes(d.usage)}</span></p></div>
+    (decks.length ? `<ul class="decks">${decks.map((d,i) => { const c = counts[i]; return `<li class="deck" data-id="${d.id}"><div><h2><a href="#/deck/${d.id}">${esc(d.name)}</a></h2>${stageBar(c)}<p class="meta num">${plural(c.total,'card')}${d.cats?.length ? ` in ${d.cats.length === 1 ? '1 category' : fmt(d.cats.length) + ' categories'}` : ''}, <span data-use>${bytes(d.usage)}</span></p></div>
       <p class="due${c.due ? '' : ' none'}"><b>${fmt(c.due)}</b>due</p>
       <div class="row"><button data-act="open">Open</button><button class="primary" data-act="study" ${c.due || c.fresh ? '' : 'disabled'}>Study</button></div></li>`; }).join('')}</ul>
-      <ul class="legend">${Object.entries(STAGES).map(([k,l]) => `<li><i class="s-${k}"></i>${l}</li>`).join('')}</ul></div>`
+      <ul class="legend">${legend()}</ul></div>`
     : `<div class="empty"><h2>No decks yet</h2><p>Create a deck, or import one from Anki or CSV.</p></div></div>`);
   if (decks.length) swept = true;
   const stale = decks.filter(d => d.usage == null);
@@ -700,9 +724,9 @@ async function deckView(deck, no, cat){
   $('view').innerHTML = `<div class="wrap">${cat ? `<nav class="crumbs" aria-label="Location"><a href="#/">Decks</a><a href="${link('deck', deck.id)}">${esc(deck.name)}</a>${up.map((x, i) => `<a href="${link('deck', deck.id, up.slice(0, i+1).join(SEP))}">${esc(leaf(x))}</a>`).join('')}</nav>` : ''}
     <div class="pagehead"${cat ? ' style="margin-top:.25rem"' : ''}><div><h1>${esc(cat ? leaf(cat) : deck.name)}</h1><p class="num">${fmt(c.due)} due today, ${plural(c.total,'card')} in all</p></div>
     <div class="row">${cat ? '' : '<button data-act="home">All decks</button>'}<button data-act="add">Add card</button><button class="primary" data-act="study" ${c.due || c.fresh ? '' : 'disabled'}>${cat ? 'Study category' : rows.length ? 'Study all' : 'Study'}</button></div></div>
-    ${c.total ? `<div class="sheet">${stageBar(c.stages)}<ul class="legend num">${Object.entries(STAGES).map(([k,l]) => `<li><i class="s-${k}"></i>${l} ${fmt(c.stages[k])}</li>`).join('')}</ul></div>` : ''}
+    ${c.total ? `<div class="sheet">${stageBar(c, true)}<ul class="legend num">${legend(c.stages)}</ul></div>` : ''}
     <div class="row" style="margin-top:1rem"${cat ? ' hidden' : ''}><button data-act="import">Import CSV</button><button data-act="export" ${c.total ? '' : 'disabled'}>Export CSV</button><button data-act="rename">Rename</button><button class="danger" data-act="delete">Delete deck</button></div>
-    ${rows.length ? `<h2 class="sub2">Categories</h2><ul class="decks cats">${rows.map(({k, n, subs}) => `<li class="deck" data-cat="${esc(k)}"><div><h2><a href="${link('deck', deck.id, k)}">${esc(leaf(k))}</a></h2>${stageBar(n.stages)}<p class="meta num">${plural(n.total,'card')}${n.fresh ? `, ${fmt(n.fresh)} new` : ''}${subs ? `, ${subs === 1 ? '1 subcategory' : subs + ' subcategories'}` : ''}</p></div>
+    ${rows.length ? `<h2 class="sub2">Categories</h2><ul class="decks cats">${rows.map(({k, n, subs}) => `<li class="deck" data-cat="${esc(k)}"><div><h2><a href="${link('deck', deck.id, k)}">${esc(leaf(k))}</a></h2>${stageBar(n)}<p class="meta num">${plural(n.total,'card')}${n.fresh ? `, ${fmt(n.fresh)} left to read` : ''}${subs ? `, ${subs === 1 ? '1 subcategory' : subs + ' subcategories'}` : ''}</p></div>
       <p class="due${n.due ? '' : ' none'}"><b>${fmt(n.due)}</b>due</p><div class="row"><button data-act="cat">Open</button><button class="primary" data-act="study" ${n.due || n.fresh ? '' : 'disabled'}>Study</button></div></li>`).join('')}</ul>${loose ? `<p class="note">${plural(loose,'card')} here ${loose === 1 ? 'is' : 'are'} not in ${cat ? 'a subcategory' : 'any category'}.</p>` : ''}<h2 class="sub2">${cat ? 'Cards in this category' : 'All cards'}</h2>` : ''}
     ${c.total ? `<div class="find"><label class="field"><span>Search cards and tags</span><input type="search" id="q" autocomplete="off"></label><label class="field"><span>Show</span><select id="fs"><option value="">All cards</option>${Object.entries(STAGES).map(([k,l]) => `<option value="${k}">${l}</option>`).join('')}<option value="tricky">Tricky</option></select></label></div>` : `<div class="empty" style="margin-top:1rem"><h2>This deck is empty</h2><p>Add a card, or import a CSV file.</p></div>`}
     <ul class="list" id="cards" hidden></ul><p id="none" style="margin-top:1rem" hidden>No cards match.</p>
@@ -1302,9 +1326,12 @@ async function showStorage(){
   for (const d of await listDecks()) rows.push([d.name, d.usage ?? await recalcUsage(d.id, sizes)]);
   $('seDecks').innerHTML = rows.sort((a,b) => b[1]-a[1]).map(([n,b]) => `<div style="display:flex;justify-content:space-between;gap:1rem;padding:.4rem 0;border-top:1px solid var(--line)"><span style="overflow-wrap:anywhere">${esc(n)}</span><span class="num" style="white-space:nowrap">${bytes(b)}</span></div>`).join('');
 }
-$('setBtn').onclick = async () => { $('seRes').textContent = ''; $('seLim').value = String(await getSetting('limit', 0)); $('seNew').value = String(await getSetting('newPerDay', 20)); { const h = document.documentElement.dataset; $('seSize').value = h.size || 'm'; $('seFont').querySelector(`[value=${h.font || 'gillius'}]`).checked = true; } $('sett').showModal(); $('sett').querySelector('.db').scrollTop = 0; showStorage().catch(e => $('seRes').textContent = friendly(e)); };
+$('setBtn').onclick = async () => { $('seRes').textContent = ''; $('seLim').value = String(await getSetting('limit', 0)); $('seDate').value = await getSetting('deadline', DEADLINE); $('seNew').value = String(await getSetting('newPerDay', 20)); { const h = document.documentElement.dataset; $('seSize').value = h.size || 'm'; $('seFont').querySelector(`[value=${h.font || 'gillius'}]`).checked = true; } $('sett').showModal(); $('sett').querySelector('.db').scrollTop = 0; showStorage().catch(e => $('seRes').textContent = friendly(e)); };
 $('sett').querySelector('[data-x]').onclick = () => { $('sett').close(); };
 $('seLim').onchange = e => setSetting('limit', +e.target.value);
+const saveDate = async v => { await setSetting('deadline', v); render(); };
+$('seDate').onchange = e => { if (!e.target.value || +e.target.value.slice(0,4) > 2000) saveDate(e.target.value); };
+$('seNoDate').onclick = () => { $('seDate').value = ''; saveDate(''); };
 $('seNew').onchange = async e => { await setSetting('newPerDay', +e.target.value); render(); };
 const look = (k, v) => { document.documentElement.dataset[k] = v; try { localStorage.setItem('fc-' + k, v); } catch {} };
 $('seFont').onchange = e => look('font', e.target.value); $('seSize').onchange = e => look('size', e.target.value);
@@ -1339,6 +1366,7 @@ async function sweep(){
   try { if (!await getSetting('seeded')){ await seed(); navigator.storage?.persist?.().catch(() => {}); } } catch (e){ console.error(e); }
   addEventListener('hashchange', render); await render();
   matchMedia('(min-width:600px)').addEventListener('change', () => { if (route.v === 'home') render(); });
+  let day = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== day){ day = today(); if (route.v !== 'study' && !document.querySelector('dialog[open]')) render(); } });
   sweep().catch(console.error);
 })();
 </script>
