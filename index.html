@@ -113,6 +113,12 @@ main{padding-bottom:calc(3rem + env(safe-area-inset-bottom))}
 .empty{background:var(--card);border:1px solid var(--line);border-radius:3px;padding:2.25rem 1.25rem}
 .empty h2{font-size:1.375rem;margin-bottom:.35rem}
 
+.sub2{font-size:1.375rem;margin:1.6rem 0 .6rem}
+.crumbs{display:flex;flex-wrap:wrap;margin-top:1rem}
+.crumbs a{color:var(--ink);display:inline-flex;align-items:center;min-height:44px;text-underline-offset:.2em}
+.crumbs a+a::before{content:'/';padding:0 .5rem;color:var(--muted);display:inline-block}
+.cats .deck h2{font-size:1.1875rem}
+
 /* card list */
 .find{display:grid;grid-template-columns:1fr 13rem;gap:0 1rem}
 @media(max-width:560px){.find{grid-template-columns:1fr}}
@@ -247,6 +253,7 @@ details p{margin-bottom:.6rem;max-width:62ch}
     <div class="edhead"><h3 id="lb2">Back</h3><button type="button" data-img="back">Add image</button></div>
     <div class="ed" id="edB" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="lb2" data-ph="Type here, or paste or drop an image"></div>
     <label class="field"><span>Tags, separated by spaces</span><input type="text" id="edTags" autocapitalize="off" autocomplete="off"></label>
+    <label class="field"><span>Category (optional). Use &gt; for a subcategory, like Renal &gt; Tumours</span><input type="text" id="edCat" list="edCats" autocomplete="off"></label><datalist id="edCats"></datalist>
     <p class="msg" id="edMsg" role="alert" hidden></p>
     <input type="file" id="edFile" accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/bmp,image/svg+xml" multiple hidden>
   </div>
@@ -267,7 +274,7 @@ details p{margin-bottom:.6rem;max-width:62ch}
         <label class="field" style="margin-top:0"><span>Add the cards to</span><select id="csvDeck"></select></label>
         <label class="field" id="csvNameW"><span>New deck name</span><input type="text" id="csvName" maxlength="120"></label>
         <div class="drop" id="dropC" style="margin-top:1rem"><p id="csvFileL">Choose a .csv file, drop one here, or paste text below.</p><button id="pickC" type="button">Choose .csv file</button></div>
-        <label class="field"><span>Front,Back or Front,Back,Tags, one card per row</span><textarea id="csvText" spellcheck="false" placeholder="Drug of choice for absence seizures,Ethosuximide,neurology"></textarea></label>
+        <label class="field"><span>Front,Back,Tags,Category, one card per row. Tags and Category are optional</span><textarea id="csvText" spellcheck="false" placeholder="Drug of choice for absence seizures,Ethosuximide,neurology"></textarea></label>
         <div class="row" style="justify-content:flex-end;margin-top:1rem"><button class="primary" id="csvGo" type="button">Import CSV</button></div>
       </div>
       <p class="msg" id="imMsg" role="alert" hidden></p>
@@ -297,7 +304,7 @@ details p{margin-bottom:.6rem;max-width:62ch}
     </fieldset>
     <label class="field"><span>Text size on study cards</span><select id="seSize"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option><option value="xl">Extra large</option></select></label>
     <div class="sec"><h3>Spaced repetition</h3>
-    <label class="field"><span>New cards per day, for each deck</span><select id="seNew"><option>5</option><option>10</option><option>20</option><option>30</option><option>50</option><option>100</option><option value="-1">No limit</option></select></label>
+    <label class="field"><span>New cards per day, for each deck or category</span><select id="seNew"><option>5</option><option>10</option><option>20</option><option>30</option><option>50</option><option>100</option><option value="-1">No limit</option></select></label>
     <label class="field"><span>Most cards in one session</span><select id="seLim"><option value="0">All due cards</option><option>20</option><option>50</option><option>100</option><option>200</option></select></label>
     <details><summary>How cards are scheduled</summary>
       <p>A new card comes back within the same session until you have recalled it twice, or once with Easy. Its next review is then tomorrow, or in 4 days for Easy.</p>
@@ -360,7 +367,7 @@ async function hashBlob(blob){
 }
 let toastT;
 function toast(t){ const e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => e.hidden = true, 3600); }
-function ask({title, body = '', ok = 'OK', danger = false, input = null}){
+function ask({title, body = '', ok = 'OK', no = 'Cancel', danger = false, input = null}){
   return new Promise(res => {
     const d = $('ask'), i = $('asI'), y = $('asY');
     $('asT').textContent = title; $('asB').textContent = body; $('asB').hidden = !body;
@@ -371,7 +378,7 @@ function ask({title, body = '', ok = 'OK', danger = false, input = null}){
     d.querySelector('form').onsubmit = e => {
       if (input !== null){ val = i.value.trim(); if (!val){ e.preventDefault(); i.focus(); return; } } else val = true;
     };
-    $('asN').onclick = () => d.close();
+    $('asN').textContent = no; $('asN').onclick = () => d.close();
     d.onclose = () => { d.onclose = null; res(val); };
     d.showModal(); if (input !== null){ i.focus(); i.select(); }
   });
@@ -392,15 +399,17 @@ const done = tx => new Promise((ok, no) => { tx.oncomplete = () => ok(); tx.onab
 let dbp = null;
 function openDB(){
   return dbp ||= new Promise((ok, no) => {
-    const r = indexedDB.open('flashcards', 2);
+    const r = indexedDB.open('flashcards', 3);
     r.onupgradeneeded = e => {
       const db = r.result;
-      if (e.oldVersion === 1) return void r.transaction.objectStore('cards').createIndex('stage', ['deckId','state','ivl']);
+      const byCat = c => { c.createIndex('catDue', ['deckId','cat','state','due']); c.createIndex('catStage', ['deckId','cat','state','ivl']); }; // cat: category path, 'Renal::Tumours'
+      if (e.oldVersion){ const c = r.transaction.objectStore('cards'); if (e.oldVersion < 2) c.createIndex('stage', ['deckId','state','ivl']); byCat(c); return; }
       db.createObjectStore('decks', {keyPath:'id'});
       const c = db.createObjectStore('cards', {keyPath:'id'});
       c.createIndex('order', ['deckId','id']);
       c.createIndex('sched', ['deckId','state','due']);       // state: 1 = in review, 2 = new
       c.createIndex('stage', ['deckId','state','ivl']);       // for counting learning / young / mature
+      byCat(c);
       c.createIndex('media', 'media', {multiEntry:true});     // which cards use a given media id
       const m = db.createObjectStore('media', {keyPath:'id'}); // {id, blob, size, name}
       m.createIndex('size', 'size');                          // lets us read sizes without loading blobs
@@ -432,14 +441,14 @@ const logKey = d => 'log-' + d;
 function bumpLog(store, card, r, sign = 1){
   const k = logKey(today()), g = store.get(k);
   g.onsuccess = () => { const v = g.result?.value || {n:0, pass:0, fail:0, fresh:{}};
-    v.n += sign; if (card.state === 2) v.fresh[card.deckId] = Math.max(0, (v.fresh[card.deckId] || 0) + sign);
+    v.n += sign; if (card.state === 2) for (const f of [card.deckId, card.deckId + '/' + (card.cat || '')]) v.fresh[f] = Math.max(0, (v.fresh[f] || 0) + sign);
     else if (card.reps) v[r === 1 ? 'fail' : 'pass'] += sign;
     store.put({key:k, value:v}); };
 }
-/** How many more new cards each deck may start today. */
+/** How many more new cards may start today in a deck, or in a set of its categories. */
 async function newAllowance(){
   const per = await getSetting('newPerDay', 20), log = await getSetting(logKey(today()), null);
-  return id => per < 0 ? Infinity : Math.max(0, per - (log?.fresh[id] || 0));
+  return (id, cats) => per < 0 ? Infinity : Math.max(0, per - (cats ? cats.reduce((n, k) => n + (log?.fresh[id + '/' + k] || 0), 0) : log?.fresh[id] || 0));
 }
 const MATURE = 21, TRICKY = 6;
 const stageOf = c => c.state === 2 ? 'new' : !c.ivl ? 'learning' : c.ivl < MATURE ? 'young' : 'mature';
@@ -449,6 +458,38 @@ async function deckCounts(id, allow){
   const c = (await tx('cards')).objectStore('cards'), s = c.index('sched'), g = c.index('stage');
   const [total, rev, fresh, learning, mature] = await Promise.all([P(c.index('order').count(deckRange(id))), P(s.count(IDBKeyRange.bound([id,1],[id,1,today()]))), P(s.count(IDBKeyRange.bound([id,2],[id,2,[]]))), P(g.count(IDBKeyRange.only([id,1,0]))), P(g.count(IDBKeyRange.bound([id,1,MATURE],[id,1,[]])))]);
   return {total, fresh, due: rev + Math.min(fresh, allow(id)), stages:{new:fresh, learning, young:total - fresh - learning - mature, mature}};
+}
+/* Categories: a deck keeps a list of its category paths in deck.cats; each card holds one path in card.cat ('' = none). */
+const SEP = '::', leaf = c => c.split(SEP).pop().replace(/_/g,' '), pretty = c => c.split(SEP).map(x => x.replace(/_/g,' ')).join(' > ');
+const cleanCat = s => String(s || '').split(/::|>/).map(x => x.trim()).filter(Boolean).join(SEP).slice(0, 300);
+/** Reuses the spelling of existing categories, so 'renal > x' joins 'Renal'. */
+function matchCat(typed, cats){
+  let out = []; const same = x => pretty(x).toLowerCase();
+  for (const seg of typed.split(SEP).filter(Boolean)){ const want = same([...out, seg].join(SEP)), hit = cats.map(c => c.split(SEP).slice(0, out.length + 1)).find(p => p.length === out.length + 1 && same(p.join(SEP)) === want); out = hit || [...out, seg]; }
+  return out.join(SEP);
+}
+const within = (cats, top) => cats.filter(c => c === top || c.startsWith(top + SEP));
+const byName = (a, b) => a.localeCompare(b, undefined, {numeric:true, sensitivity:'base'});
+async function addCats(deckId, cats){ const d = await get('decks', deckId), all = new Set(d.cats || []); cats.forEach(c => c && all.add(c)); if (all.size) await patchDeck(deckId, {cats:[...all].sort(byName)}); }
+/** Card counts for each exact category path. */
+async function catCounts(id, cats){
+  const c = (await tx('cards')).objectStore('cards'), D = c.index('catDue'), G = c.index('catStage'), t = today(), B = IDBKeyRange.bound.bind(IDBKeyRange), m = new Map();
+  await Promise.all(cats.map(async k => {
+    const [total, rev, fresh, learning, mature] = await Promise.all([P(D.count(B([id,k],[id,k,[]]))), P(D.count(B([id,k,1],[id,k,1,t]))), P(D.count(B([id,k,2],[id,k,2,[]]))), P(G.count(IDBKeyRange.only([id,k,1,0]))), P(G.count(B([id,k,1,MATURE],[id,k,1,[]])))]);
+    m.set(k, {total, rev, fresh, learning, mature});
+  }));
+  return m;
+}
+/** Adds up a category and everything under it. */
+function sumCats(m, cats, room){
+  const s = {total:0, rev:0, fresh:0, learning:0, mature:0};
+  for (const k of cats) for (const f in s) s[f] += m.get(k)?.[f] || 0;
+  return {total:s.total, fresh:s.fresh, due:s.rev + Math.min(s.fresh, room), stages:{new:s.fresh, learning:s.learning, young:s.total - s.fresh - s.learning - s.mature, mature:s.mature}};
+}
+/** Counts for a whole deck, or for one category when cat is given. */
+async function countsFor(deck, cat){
+  const allow = await newAllowance(); if (!cat) return deckCounts(deck.id, allow);
+  const cs = within(deck.cats || [], cat); return sumCats(await catCounts(deck.id, cs), cs, allow(deck.id, cs));
 }
 /** Reviews already scheduled for each of the next days, across decks. */
 async function forecast(decks, days){
@@ -518,7 +559,7 @@ async function clearUnused(){
   const all = await P((await tx('media')).objectStore('media').getAllKeys());
   return dropOrphans(all.filter(k => !used.has(k)));
 }
-const newCard = (deckId, front, back, tags) => ({id:newId(), deckId, front, back, tags, media:mediaIn(front + back), state:2, due:today(), ivl:0, ease:2.5, reps:0, lapses:0, created:Date.now()});
+const newCard = (deckId, front, back, tags, cat = '') => ({id:newId(), deckId, front, back, tags, cat, media:mediaIn(front + back), state:2, due:today(), ivl:0, ease:2.5, reps:0, lapses:0, created:Date.now()});
 
 /* ---------- HTML sanitising ---------- */
 const OK_TAGS = new Set('b strong i em u s strike del ins sub sup br p div span ul ol li dl dt dd table thead tbody tfoot tr td th caption h1 h2 h3 h4 h5 h6 hr blockquote code pre small mark'.split(' '));
@@ -601,9 +642,11 @@ const span = d => { const f = (n, w) => { n = n.toFixed(1).replace(/\.0$/,''); r
 /* ---------- Views ---------- */
 let route = {}, renderNo = 0;
 function go(h){ if (location.hash === h) render(); else location.hash = h; }
+const safeDecode = s => { try { return decodeURIComponent(s || ''); } catch { return ''; } };
+const link = (v, id, cat) => `#/${v}/${id}${cat ? '/' + encodeURIComponent(cat) : ''}`;
 async function render(){
-  const no = ++renderNo, m = location.hash.match(/^#\/(deck|study)\/([\w-]+)/);
-  route = m ? {v:m[1], id:m[2]} : {v:'home'};
+  const no = ++renderNo, m = location.hash.match(/^#\/(deck|study)\/([\w-]+)(?:\/(.+))?$/);
+  route = m ? {v:m[1], id:m[2], cat:safeDecode(m[3])} : {v:'home'};
   endStudy();
   const st = route.v === 'study';
   $('study').hidden = !st; $('view').hidden = st; $('top').hidden = st;
@@ -612,7 +655,8 @@ async function render(){
     const deck = await get('decks', route.id);
     if (!deck || deck.pending) return location.replace('#/');
     if (no !== renderNo) return;
-    st ? await startStudy(deck) : await deckView(deck, no);
+    if (route.cat && !within(deck.cats || [], route.cat).length) return location.replace(link('deck', deck.id));
+    st ? await startStudy(deck, route.cat) : await deckView(deck, no, route.cat);
   } catch (e){ console.error(e); $('study').hidden = true; $('top').hidden = false; $('view').hidden = false; $('view').innerHTML = `<div class="empty"><h2>Storage isn’t available</h2><p>${esc(friendly(e))}</p><p>Open this page in a normal, non-private browser tab.</p></div>`; }
 }
 const stageBar = s => { const n = Object.values(s).reduce((a,b) => a + b, 0); return n ? `<div class="stages" role="img" aria-label="${Object.entries(s).map(([k,v]) => `${v} ${k}`).join(', ')}">${Object.entries(s).filter(([,v]) => v).map(([k,v]) => `<i class="s-${k}" style="flex:${v}"></i>`).join('')}</div>` : ''; };
@@ -634,9 +678,9 @@ async function homeView(no){
       <svg class="trace${swept ? '' : ' run'}" viewBox="0 0 ${nd*100} 150" preserveAspectRatio="none" aria-hidden="true"><path d="${tracePath(week)}"/></svg>
       <ol class="days" aria-label="Reviews due over the next ${nd} days">${week.map((n,i) => { const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + i); return `<li><b>${fmt(n)}</b>${i ? d.toLocaleDateString('en', {weekday:'short'}) : 'Today'}</li>`; }).join('')}</ol></section>` : '') +
     `<div class="wrap"><div class="pagehead"><h2>Decks</h2><div class="row"><button data-act="import">Import</button><button data-act="new">New deck</button></div></div>` +
-    (decks.length ? `<ul class="decks">${decks.map((d,i) => { const c = counts[i]; return `<li class="deck" data-id="${d.id}"><div><h2><a href="#/deck/${d.id}">${esc(d.name)}</a></h2>${stageBar(c.stages)}<p class="meta num">${plural(c.total,'card')}, <span data-use>${bytes(d.usage)}</span></p></div>
+    (decks.length ? `<ul class="decks">${decks.map((d,i) => { const c = counts[i]; return `<li class="deck" data-id="${d.id}"><div><h2><a href="#/deck/${d.id}">${esc(d.name)}</a></h2>${stageBar(c.stages)}<p class="meta num">${plural(c.total,'card')}${d.cats?.length ? ` in ${d.cats.length === 1 ? '1 category' : fmt(d.cats.length) + ' categories'}` : ''}, <span data-use>${bytes(d.usage)}</span></p></div>
       <p class="due${c.due ? '' : ' none'}"><b>${fmt(c.due)}</b>due</p>
-      <div class="row"><button data-act="open">Open</button><button class="primary" data-act="study" ${c.due ? '' : 'disabled'}>Study</button></div></li>`; }).join('')}</ul>
+      <div class="row"><button data-act="open">Open</button><button class="primary" data-act="study" ${c.due || c.fresh ? '' : 'disabled'}>Study</button></div></li>`; }).join('')}</ul>
       <ul class="legend">${Object.entries(STAGES).map(([k,l]) => `<li><i class="s-${k}"></i>${l}</li>`).join('')}</ul></div>`
     : `<div class="empty"><h2>No decks yet</h2><p>Create a deck, or import one from Anki or CSV.</p></div></div>`);
   if (decks.length) swept = true;
@@ -646,27 +690,39 @@ async function homeView(no){
 }
 const PAGE = 50;
 let cur = null; // deck view state
-async function deckView(deck, no){
-  const c = await deckCounts(deck.id); if (no !== renderNo) return;
-  $('view').innerHTML = `<div class="wrap"><div class="pagehead"><div><h1>${esc(deck.name)}</h1><p class="num">${fmt(c.due)} due today, ${plural(c.total,'card')} in all</p></div>
-    <div class="row"><button data-act="home">All decks</button><button data-act="add">Add card</button><button class="primary" data-act="study" ${c.due ? '' : 'disabled'}>Study</button></div></div>
+async function deckView(deck, no, cat){
+  const c = await countsFor(deck, cat), cats = deck.cats || [], depth = cat ? cat.split(SEP).length : 0;
+  const kids = [...new Set((cat ? within(cats, cat) : cats).filter(k => k !== cat).map(k => k.split(SEP).slice(0, depth + 1).join(SEP)))].sort(byName);
+  const m = kids.length ? await catCounts(deck.id, ['', ...cats]) : new Map(), allow = await newAllowance();
+  if (no !== renderNo) return;
+  const rows = kids.map(k => ({k, n:sumCats(m, within(cats, k), allow(deck.id, within(cats, k))), subs:new Set(within(cats, k).filter(x => x !== k).map(x => x.split(SEP)[depth + 1])).size})).filter(x => x.n.total);
+  const loose = rows.length ? m.get(cat || '')?.total || 0 : 0, up = cat ? cat.split(SEP).slice(0, -1) : [];
+  $('view').innerHTML = `<div class="wrap">${cat ? `<nav class="crumbs" aria-label="Location"><a href="#/">Decks</a><a href="${link('deck', deck.id)}">${esc(deck.name)}</a>${up.map((x, i) => `<a href="${link('deck', deck.id, up.slice(0, i+1).join(SEP))}">${esc(leaf(x))}</a>`).join('')}</nav>` : ''}
+    <div class="pagehead"${cat ? ' style="margin-top:.25rem"' : ''}><div><h1>${esc(cat ? leaf(cat) : deck.name)}</h1><p class="num">${fmt(c.due)} due today, ${plural(c.total,'card')} in all</p></div>
+    <div class="row">${cat ? '' : '<button data-act="home">All decks</button>'}<button data-act="add">Add card</button><button class="primary" data-act="study" ${c.due || c.fresh ? '' : 'disabled'}>${cat ? 'Study category' : rows.length ? 'Study all' : 'Study'}</button></div></div>
     ${c.total ? `<div class="sheet">${stageBar(c.stages)}<ul class="legend num">${Object.entries(STAGES).map(([k,l]) => `<li><i class="s-${k}"></i>${l} ${fmt(c.stages[k])}</li>`).join('')}</ul></div>` : ''}
-    <div class="row" style="margin-top:1rem"><button data-act="import">Import CSV</button><button data-act="export" ${c.total ? '' : 'disabled'}>Export CSV</button><button data-act="rename">Rename</button><button class="danger" data-act="delete">Delete deck</button></div>
+    <div class="row" style="margin-top:1rem"${cat ? ' hidden' : ''}><button data-act="import">Import CSV</button><button data-act="export" ${c.total ? '' : 'disabled'}>Export CSV</button><button data-act="rename">Rename</button><button class="danger" data-act="delete">Delete deck</button></div>
+    ${rows.length ? `<h2 class="sub2">Categories</h2><ul class="decks cats">${rows.map(({k, n, subs}) => `<li class="deck" data-cat="${esc(k)}"><div><h2><a href="${link('deck', deck.id, k)}">${esc(leaf(k))}</a></h2>${stageBar(n.stages)}<p class="meta num">${plural(n.total,'card')}${n.fresh ? `, ${fmt(n.fresh)} new` : ''}${subs ? `, ${subs === 1 ? '1 subcategory' : subs + ' subcategories'}` : ''}</p></div>
+      <p class="due${n.due ? '' : ' none'}"><b>${fmt(n.due)}</b>due</p><div class="row"><button data-act="cat">Open</button><button class="primary" data-act="study" ${n.due || n.fresh ? '' : 'disabled'}>Study</button></div></li>`).join('')}</ul>${loose ? `<p class="note">${plural(loose,'card')} here ${loose === 1 ? 'is' : 'are'} not in ${cat ? 'a subcategory' : 'any category'}.</p>` : ''}<h2 class="sub2">${cat ? 'Cards in this category' : 'All cards'}</h2>` : ''}
     ${c.total ? `<div class="find"><label class="field"><span>Search cards and tags</span><input type="search" id="q" autocomplete="off"></label><label class="field"><span>Show</span><select id="fs"><option value="">All cards</option>${Object.entries(STAGES).map(([k,l]) => `<option value="${k}">${l}</option>`).join('')}<option value="tricky">Tricky</option></select></label></div>` : `<div class="empty" style="margin-top:1rem"><h2>This deck is empty</h2><p>Add a card, or import a CSV file.</p></div>`}
     <ul class="list" id="cards" hidden></ul><p id="none" style="margin-top:1rem" hidden>No cards match.</p>
     <div style="text-align:center;margin-top:1rem"><button data-act="more" id="more" hidden>Show more</button></div></div>`;
-  cur = {deck, from:null, q:'', fs:'', run:0};
+  let ids = null;
+  if (cat){ const x = (await tx('cards')).objectStore('cards').index('catDue'); ids = (await Promise.all(within(cats, cat).map(k => P(x.getAllKeys(IDBKeyRange.bound([deck.id,k],[deck.id,k,[]])))))).flat().sort(); if (no !== renderNo) return; }
+  cur = {deck, cat, ids, from:null, q:'', fs:'', run:0};
   if (c.total){ let t; $('fs').onchange = e => { cur.fs = e.target.value; cur.from = null; loadCards(true); }; $('q').oninput = e => { clearTimeout(t); t = setTimeout(() => { cur.q = e.target.value.trim().toLowerCase(); cur.from = null; loadCards(true); }, 220); }; await loadCards(true); }
 }
 async function loadCards(reset){
   const run = ++cur.run, st = cur, found = []; let end = false;
   while (found.length < PAGE && !end){ // scan in batches until a page is full
     const r = st.from ? IDBKeyRange.bound([st.deck.id, st.from],[st.deck.id,[]], true) : deckRange(st.deck.id), size = st.q || st.fs ? 300 : PAGE;
-    const a = await P((await tx('cards')).objectStore('cards').index('order').getAll(r, size));
+    let a;
+    if (st.ids){ const i = st.from ? st.ids.indexOf(st.from) + 1 : 0, s = (await tx('cards')).objectStore('cards'), part = st.ids.slice(i, i + size); a = await Promise.all(part.map(k => P(s.get(k)))); if (part.length === size && i + size === st.ids.length) end = true; }
+    else a = await P((await tx('cards')).objectStore('cards').index('order').getAll(r, size));
     if (run !== st.run || st !== cur) return;
-    end = a.length < size;
+    end ||= a.length < size;
     for (let i = 0; i < a.length; i++){
-      const c = a[i]; st.from = c.id;
+      const c = a[i]; if (!c) continue; st.from = c.id;
       if ((!st.fs || (st.fs === 'tricky' ? c.lapses >= TRICKY : stageOf(c) === st.fs)) && (!st.q || (toText(c.front + ' ' + c.back) + ' ' + c.tags.join(' ')).toLowerCase().includes(st.q))) found.push(c);
       if (found.length === PAGE){ if (i < a.length-1) end = false; break; }
     }
@@ -680,14 +736,15 @@ async function loadCards(reset){
 $('view').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.card) return openEditor(cur.deck.id, await get('cards', b.dataset.card));
-  const id = b.closest('.deck')?.dataset.id || route.id;
+  const row = b.closest('.deck'), id = row?.dataset.id || route.id, cat = row ? row.dataset.cat : route.cat;
   try { switch (b.dataset.act){
     case 'new': { const n = await ask({title:'New deck', ok:'Create deck', input:''}); if (n){ const d = await createDeck(n); go('#/deck/' + d.id); } break; }
     case 'import': openImport(route.v === 'deck' ? route.id : null); break;
-    case 'study': go('#/study/' + id); break;
+    case 'study': go(link('study', id, cat)); break;
+    case 'cat': go(link('deck', id, cat)); break;
     case 'home': go('#/'); break;
     case 'open': go('#/deck/' + id); break;
-    case 'add': openEditor(id); break;
+    case 'add': openEditor(id, null, route.cat); break;
     case 'more': loadCards(false); break;
     case 'export': exportCSV(cur.deck); break;
     case 'rename': { const n = await ask({title:'Rename deck', ok:'Rename', input:cur.deck.name}); if (n){ await patchDeck(id, {name:n}); render(); } break; }
@@ -699,19 +756,20 @@ $('view').addEventListener('click', async e => {
 /* ---------- Card editor ---------- */
 let E = null;
 const eds = () => [$('edF'), $('edB')];
-async function openEditor(deckId, card = null){
-  E = {deckId, card, urls:[], staged:new Map(), sel:null, start:'', changed:false};
+async function openEditor(deckId, card = null, cat = ''){
+  $('edCats').innerHTML = ((await get('decks', deckId)).cats || []).map(c => `<option value="${esc(pretty(c))}">`).join('');
+  E = {deckId, cat, card, urls:[], staged:new Map(), sel:null, start:'', changed:false};
   $('edT').textContent = card ? 'Edit card' : 'Add card';
   $('edDel').hidden = !card; $('edMore').hidden = !!card;
   await fillEditor(card); E.open = true; $('edit').showModal(); $('edF').focus();
 }
 async function fillEditor(card){
   revoke(E.urls); E.staged.clear(); pick(null); $('edMsg').hidden = true;
-  $('edF').innerHTML = card?.front || ''; $('edB').innerHTML = card?.back || ''; $('edTags').value = card?.tags.join(' ') ?? '';
+  $('edF').innerHTML = card?.front || ''; $('edB').innerHTML = card?.back || ''; $('edTags').value = card?.tags.join(' ') ?? ''; $('edCat').value = pretty(card?.cat ?? E.cat);
   for (const x of eds()) await hydrate(x, E.urls);
   E.start = snap();
 }
-const snap = () => $('edF').innerHTML + '\0' + $('edB').innerHTML + '\0' + $('edTags').value;
+const snap = () => $('edF').innerHTML + '\0' + $('edB').innerHTML + '\0' + $('edTags').value + '\0' + $('edCat').value;
 function pick(im){ E.sel?.classList.remove('sel'); E.sel = im; if (im) im.classList.add('sel'); $('edRm').hidden = !im; }
 function edErr(m){ $('edMsg').textContent = m; $('edMsg').hidden = false; $('edMsg').scrollIntoView({block:'nearest'}); }
 async function addImages(ed, files, atCaret){
@@ -750,18 +808,19 @@ $('edRm').onclick = () => { E.sel?.remove(); pick(null); };
 let imgSide; $('edit').addEventListener('click', e => { const s = e.target.dataset?.img; if (s){ imgSide = s === 'front' ? $('edF') : $('edB'); $('edFile').click(); } });
 $('edFile').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await addImages(imgSide, f); };
 async function saveCard(more){
-  const front = sanitize($('edF').innerHTML), back = sanitize($('edB').innerHTML), tags = parseTags($('edTags').value);
+  const front = sanitize($('edF').innerHTML), back = sanitize($('edB').innerHTML), tags = parseTags($('edTags').value), typed = cleanCat($('edCat').value);
   if (isBlank(front)) return edErr('The front is empty. Add some text or an image.');
   $('edSave').disabled = $('edMore').disabled = true;
   try {
-    const old = E.card, c = old ? {...(await get('cards', old.id) || old), front, back, tags, media:mediaIn(front + back)} : newCard(E.deckId, front, back, tags);
+    const cat = matchCat(typed, (await get('decks', E.deckId)).cats || []);
+    const old = E.card, c = old ? {...(await get('cards', old.id) || old), front, back, tags, cat, media:mediaIn(front + back)} : newCard(E.deckId, front, back, tags, cat);
     const t = await tx(['cards','media'],'readwrite');
     for (const m of c.media) if (E.staged.has(m)) t.objectStore('media').put(E.staged.get(m));
     t.objectStore('cards').put(c); await done(t);
-    await patchDeck(E.deckId, {usage:null});
+    await patchDeck(E.deckId, {usage:null}); if (cat) await addCats(E.deckId, [cat]);
     if (old) await dropOrphans(old.media.filter(m => !c.media.includes(m)));
     E.changed = true;
-    if (more){ await fillEditor({front:'', back:'', tags}); $('edF').focus(); toast('Card saved'); } else closeEditor();
+    if (more){ await fillEditor({front:'', back:'', tags, cat}); $('edF').focus(); toast('Card saved'); } else closeEditor();
   } catch (e){ console.error(e); edErr(friendly(e)); }
   finally { $('edSave').disabled = $('edMore').disabled = false; }
 }
@@ -782,14 +841,19 @@ addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', 
 /* ---------- Study ---------- */
 let S = null;
 let extraNew = 0; // set by "Learn more" to go past today's new-card limit once
-async function startStudy(deck){
+async function startStudy(deck, cat){
   $('toast').hidden = true;
   const more = extraNew; extraNew = 0;
-  const lim = await getSetting('limit', 0), room = (await newAllowance())(deck.id) + more, s = (await tx('cards')).objectStore('cards').index('sched');
-  const [rev, fresh] = await Promise.all([P(s.getAllKeys(IDBKeyRange.bound([deck.id,1],[deck.id,1,today()]))), room ? P(s.getAllKeys(IDBKeyRange.bound([deck.id,2],[deck.id,2,[]]), room === Infinity ? undefined : room)) : []]);
+  const lim = await getSetting('limit', 0), room = (await newAllowance())(deck.id, cat ? within(deck.cats || [], cat) : null) + more, s = (await tx('cards')).objectStore('cards').index('sched');
+  const most = room === Infinity ? undefined : room, B = IDBKeyRange.bound.bind(IDBKeyRange); let rev, fresh;
+  if (cat){
+    const cs = within(deck.cats || [], cat), x = s.objectStore.index('catDue'), all = f => Promise.all(cs.map(f)).then(a => a.flat());
+    [rev, fresh] = await Promise.all([all(k => P(x.getAllKeys(B([deck.id,k,1],[deck.id,k,1,today()])))), room ? all(k => P(x.getAllKeys(B([deck.id,k,2],[deck.id,k,2,[]]), most))) : []]);
+    fresh = fresh.sort().slice(0, most);
+  } else [rev, fresh] = await Promise.all([P(s.getAllKeys(B([deck.id,1],[deck.id,1,today()]))), room ? P(s.getAllKeys(B([deck.id,2],[deck.id,2,[]]), most)) : []]);
   let queue = rev.concat(fresh); if (lim) queue = queue.slice(0, lim); // reviews first, then new cards
-  S = {deck, queue, done:0, again:0, answers:0, active:null, next:null, undo:null, shown:false, busy:true};
-  $('study').innerHTML = `<div class="shead"><button type="button" data-s="exit">Exit</button><h1>${esc(deck.name)}</h1><button type="button" data-s="undo" id="undoB" hidden>Undo</button></div>
+  S = {deck, cat, queue, done:0, again:0, answers:0, active:null, next:null, undo:null, shown:false, busy:true};
+  $('study').innerHTML = `<div class="shead"><button type="button" data-s="exit">Exit</button><h1>${esc(cat ? leaf(cat) : deck.name)}</h1><button type="button" data-s="undo" id="undoB" hidden>Undo</button></div>
     <div class="prog" id="prog"><div class="bar" id="sBar" role="progressbar" aria-label="Session progress" aria-valuemin="0"><i></i></div><p class="num"><span id="sDone"></span><span id="sLeft"></span></p></div>
     <div class="stage" id="stage"><div class="flip" id="flip">${['front','back'].map(x => `<article class="face ${x}" id="${x}"><h2 class="flab"><b>${x === 'front' ? 'Question' : 'Answer'}</b><span class="know"></span><span class="tags"></span></h2><div class="fbody"><div class="content"></div></div></article>`).join('')}</div></div>
     <div class="act" id="act"><button type="button" class="primary" data-s="flip" id="showB">Show answer</button><div class="rates" id="rates" hidden>${['Again','Hard','Good','Easy'].map((l,i) => `<button type="button" class="r${i+1}" data-r="${i+1}">${l}<span id="iv${i+1}"></span></button>`).join('')}</div></div>`;
@@ -821,7 +885,7 @@ async function showNext(){
   st.active = slot; st.shown = false; progress();
   if (!slot){ release(old); return finish(); }
   const f = $('flip'); f.classList.add('snap'); f.classList.remove('on'); // no transition, so the next answer never shows mid-turn
-  for (const k of ['front','back']){ const face = $(k); face.querySelector('.content')?.remove(); face.querySelector('.fbody').append(slot.nodes[k]); face.querySelector('.fbody').scrollTop = 0; face.querySelector('.tags').textContent = slot.card.tags.slice(0,4).map(t => t.split('::').pop()).join(', ');
+  for (const k of ['front','back']){ const face = $(k); face.querySelector('.content')?.remove(); face.querySelector('.fbody').append(slot.nodes[k]); face.querySelector('.fbody').scrollTop = 0; face.querySelector('.tags').textContent = [...new Set([slot.card.cat ? leaf(slot.card.cat) : '', ...slot.card.tags.slice(0,3).map(leaf)])].filter(Boolean).join(', ');
     const g = stageOf(slot.card); face.querySelector('.flab').className = 'flab s-' + g; face.querySelector('.know').textContent = STAGES[g] + (slot.card.lapses >= TRICKY ? ', tricky' : ''); }
   release(old);
   $('undoB').hidden = !st.undo; $('front').inert = false; $('back').inert = true; $('showB').hidden = false; $('rates').hidden = true;
@@ -861,16 +925,17 @@ function progress(){
   $('sDone').textContent = `${fmt(S.done)} done`; $('sLeft').textContent = `${fmt(left)} to go`;
 }
 async function finish(){
-  const st = S, k = (await tx('cards')).objectStore('cards').index('sched').openKeyCursor(IDBKeyRange.bound([st.deck.id,1,today()+1],[st.deck.id,1,[]]));
-  const c = await P(k), n = await deckCounts(st.deck.id); if (S !== st) return;
-  const next = c ? c.key[2] - today() : 0, more = Math.min(10, n.fresh), first = st.answers ? Math.round((1 - st.again / st.answers) * 100) : 0;
-  $('stage').innerHTML = `<div style="display:flex;height:100%"><div class="done"><h2>${st.done ? `${plural(st.done,'card')} done` : 'Nothing due'}</h2><p>${st.answers ? `${first}% of your answers were recalled. ` : ''}${n.due ? `${plural(n.due,'card')} still due today.` : next ? `The next review is ${next === 1 ? 'tomorrow' : `in ${next} days`}.` : ''}</p><div class="row">${n.due ? '<button type="button" class="primary" data-s="again">Keep studying</button>' : more ? `<button type="button" data-s="more">Learn ${plural(more,'more new card')}</button>` : ''}<button type="button" ${n.due ? '' : 'class="primary"'} data-s="exit">Back to decks</button></div></div></div>`;
+  const st = S, t = today(), s = (await tx('cards')).objectStore('cards'), B = IDBKeyRange.bound.bind(IDBKeyRange), id = st.deck.id;
+  const firsts = st.cat ? await Promise.all(within(st.deck.cats, st.cat).map(k => P(s.index('catDue').openKeyCursor(B([id,k,1,t+1],[id,k,1,[]]))).then(c => c?.key[3]))) : [await P(s.index('sched').openKeyCursor(B([id,1,t+1],[id,1,[]]))).then(c => c?.key[2])];
+  const soon = Math.min(...firsts.filter(Boolean)), n = await countsFor(st.deck, st.cat); if (S !== st) return;
+  const next = isFinite(soon) ? soon - t : 0, more = Math.min(10, n.fresh), first = st.answers ? Math.round((1 - st.again / st.answers) * 100) : 0;
+  $('stage').innerHTML = `<div style="display:flex;height:100%"><div class="done"><h2>${st.done ? `${plural(st.done,'card')} done` : 'Nothing due'}</h2><p>${st.answers ? `${first}% of your answers were recalled. ` : ''}${n.due ? `${plural(n.due,'card')} still due today.` : next ? `The next review is ${next === 1 ? 'tomorrow' : `in ${next} days`}.` : ''}</p><div class="row">${n.due ? '<button type="button" class="primary" data-s="again">Keep studying</button>' : more ? `<button type="button" data-s="more">Learn ${plural(more,'more new card')}</button>` : ''}<button type="button" ${n.due ? '' : 'class="primary"'} data-s="exit">${st.cat ? 'Back to category' : 'Back to decks'}</button></div></div></div>`;
   $('act').hidden = $('prog').hidden = $('undoB').hidden = true;
 }
 function endStudy(){ if (!S) return; if ($('lb').open) $('lb').close(); release(S.active); release(S.next); S = null; $('study').innerHTML = ''; }
 $('study').addEventListener('click', e => {
   const b = e.target.closest('button');
-  if (b){ if (b.dataset.s === 'exit') go('#/'); else if (b.dataset.s === 'again') render(); else if (b.dataset.s === 'more'){ extraNew = 10; render(); } else if (b.dataset.s === 'undo') undoRate(); else if (b.dataset.s === 'flip') flip(); else if (b.dataset.r) rate(+b.dataset.r); return; }
+  if (b){ if (b.dataset.s === 'exit') go(S.cat ? link('deck', S.deck.id, S.cat) : '#/'); else if (b.dataset.s === 'again') render(); else if (b.dataset.s === 'more'){ extraNew = 10; render(); } else if (b.dataset.s === 'undo') undoRate(); else if (b.dataset.s === 'flip') flip(); else if (b.dataset.r) rate(+b.dataset.r); return; }
   if (e.target.localName === 'img') return openLightbox(e.target.src);
   if (e.target.closest('#flip') && !getSelection().toString()) flip();
 });
@@ -940,8 +1005,8 @@ function htmlToCell(h){ // plain text when nothing is lost, HTML otherwise
   return HAS_TAG.test(t) ? `<span>${h}</span>` : t;
 }
 async function exportCSV(deck){
-  const parts = ['\uFEFFFront,Back,Tags\r\n'], q = s => /[",\r\n;\t]|^\s|\s$/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; let img = false;
-  for await (const b of eachBatch(deck.id)){ parts.push(b.map(c => { img ||= c.media.length > 0; return [htmlToCell(c.front), htmlToCell(c.back), c.tags.join(' ')].map(q).join(','); }).join('\r\n') + '\r\n'); await nextTick(); }
+  const parts = [`\uFEFFFront,Back,Tags${deck.cats?.length ? ',Category' : ''}\r\n`], q = s => /[",\r\n;\t]|^\s|\s$/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; let img = false;
+  for await (const b of eachBatch(deck.id)){ parts.push(b.map(c => { img ||= c.media.length > 0; return [htmlToCell(c.front), htmlToCell(c.back), c.tags.join(' '), ...(deck.cats?.length ? [pretty(c.cat || '')] : [])].map(q).join(','); }).join('\r\n') + '\r\n'); await nextTick(); }
   const u = URL.createObjectURL(new Blob(parts, {type:'text/csv'})), a = document.createElement('a');
   a.href = u; a.download = (deck.name.replace(/[\\/:*?"<>|\x00-\x1f]+/g,' ').trim() || 'deck') + '.csv'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
   toast(img ? 'CSV exported. Images are not included in CSV files.' : 'CSV exported');
@@ -1007,14 +1072,15 @@ $('csvGo').onclick = () => {
     const ids = [];
     if (target){ job.deckId = target; job.undo = async () => { for (let i = 0; i < ids.length; i += 200){ const t = await tx('cards','readwrite'); ids.slice(i,i+200).forEach(x => t.objectStore('cards').delete(x)); await done(t); } }; }
     else { job.deckId = (await createDeck(name, {pending:true})).id; job.undo = () => deleteDeck(job.deckId); }
-    let skipped = 0;
+    let skipped = 0; const cats = new Set();
     for (let i = 0; i < rows.length; i += 100){
       check(); const batch = [];
-      for (const r of rows.slice(i, i+100)){ const f = cellToHtml(r[0]); if (isBlank(f)){ skipped++; continue; } batch.push(newCard(job.deckId, f, cellToHtml(r[1] || ''), parseTags(r[2] || ''))); }
+      for (const r of rows.slice(i, i+100)){ const f = cellToHtml(r[0]); if (isBlank(f)){ skipped++; continue; } batch.push(newCard(job.deckId, f, cellToHtml(r[1] || ''), parseTags(r[2] || ''), cleanCat(r[3]))); cats.add(cleanCat(r[3])); }
       ids.push(...batch.map(c => c.id)); await putCards(batch);
       const n = Math.min(rows.length, i+100); stat(`Importing cards ${fmt(n)} / ${fmt(rows.length)}`, n/rows.length); await nextTick();
     }
     check(); if (!ids.length) throw oops('No cards were found. Each row needs a value in the first column.');
+    await addCats(job.deckId, cats);
     return [`${plural(ids.length,'card')} added.`, skipped && `${plural(skipped,'row')} skipped because the front was empty.`];
   });
 };
@@ -1131,16 +1197,37 @@ async function importApkg(file){
     stat('Reading notes…'); await nextTick();
     const db = new SQL.Database(raw); raw = null;
     const wanted = new Map(), miss = new Set(); // wanted: media id -> {num, name}
-    let total = 0, notes = 0, made = 0, sounds = 0, occ = 0, blank = 0;
+    let total = 0, notes = 0, made = 0, sounds = 0, occ = 0, blank = 0, matched = 0, update = false, byTagOnly = false; const cats = new Set();
     try {
       const one = q => { try { return db.exec(q)[0]?.values[0]?.[0]; } catch { return undefined; } };
       const json = s => { try { return JSON.parse(s || '{}'); } catch { return {}; } };
       total = one('SELECT count(*) FROM notes') ?? 0;
       if (!total) throw oops('This Anki file has no notes in it.');
+      const deckNames = new Map(Object.values(json(one('SELECT decks FROM col'))).map(d => [String(d.id), String(d.name).split(/::|\x1f/).map(x => x.trim()).filter(Boolean)]));
+      let used = []; try { used = (db.exec('SELECT DISTINCT CASE WHEN odid > 0 THEN odid ELSE did END FROM cards')[0]?.values || []).map(v => deckNames.get(String(v[0]))).filter(Boolean); } catch {}
+      const byTag = byTagOnly = used.length < 2; let common = 0; // no subdecks: fall back to each note's first tag
+      if (!byTag) while (used.every(u => u.length > common && u[common] === used[0][common])) common++;
+      const catOf = (did, tags) => byTag ? cleanCat(tags.find(t => !/^(leech|marked)$/i.test(t))) : (deckNames.get(String(did)) || []).slice(common).join(SEP);
       const tops = [...new Set(Object.values(json(one('SELECT decks FROM col'))).filter(d => String(d.id) !== '1').map(d => String(d.name).split(/::|\x1f/)[0]))];
       const oldOcc = new Set(Object.values(json(one('SELECT models FROM col'))).filter(m => m.flds?.some(f => f.name === 'Question Mask')).map(m => String(m.id)));
       const name = tops.length === 1 && tops[0] ? tops[0] : base; $('imName').textContent = name;
-      job.deckId = (await createDeck(name, {pending:true})).id; job.undo = () => deleteDeck(job.deckId);
+      const twin = (await listDecks()).find(d => d.name === name), full = new Map(), fronts = new Map(), added = [];
+      update = !!twin && await ask({title:`Update “${name}”?`, body:'You already have a deck with this name. Updating sorts its cards into categories and adds any new ones. Your review progress is kept.', ok:'Update deck', no:'Make a separate deck'});
+      check();
+      if (update){
+        job.deckId = twin.id; job.undo = async () => { for (let i = 0; i < added.length; i += 200){ const t = await tx('cards','readwrite'); added.slice(i, i+200).forEach(x => t.objectStore('cards').delete(x)); await done(t); } };
+        const push = (m, k, v) => m.has(k) ? m.get(k).push(v) : m.set(k, [v]);
+        stat('Matching cards you already have…'); for await (const b of eachBatch(twin.id)) for (const c of b){ push(full, hashStr(c.front + '\0' + c.back), c.id); push(fronts, hashStr(c.front), c.id); }
+      } else { job.deckId = (await createDeck(name, {pending:true})).id; job.undo = () => deleteDeck(job.deckId); }
+      const taken = new Set(), claim = c => { for (const [m, k] of [[full, hashStr(c.front + '\0' + c.back)], [fronts, hashStr(c.front)]]){ const id = m.get(k)?.find(x => !taken.has(x)); if (id){ taken.add(id); return id; } } return null; };
+      const save = async batch => {
+        const fresh = [], moves = [];
+        for (const c of batch){ cats.add(c.cat); const id = update && claim(c); id ? moves.push([id, c.cat]) : fresh.push(c); }
+        const t = await tx('cards','readwrite'), s = t.objectStore('cards');
+        for (const c of fresh){ s.put(c); if (update) added.push(c.id); }
+        for (const [id, cat] of moves){ const g = s.get(id); g.onsuccess = () => { if (g.result) s.put({...g.result, cat}); }; }
+        await done(t); made += fresh.length; matched += moves.length;
+      };
 
       const mapSrc = src => {
         if (/^\s*(https?:|data:|\/\/)/i.test(src)){ miss.add(src.slice(0,200)); return null; }
@@ -1153,12 +1240,12 @@ async function importApkg(file){
       };
       const clean = h => sanitize(h.replace(/\[sound:[^\]]*\]/g, () => { sounds++; return ''; }), mapSrc);
 
-      const st = db.prepare('SELECT flds, tags, mid FROM notes ORDER BY id');
+      const st = used.length ? db.prepare('SELECT n.flds, n.tags, n.mid, (SELECT CASE WHEN c.odid > 0 THEN c.odid ELSE c.did END FROM cards c WHERE c.nid = n.id ORDER BY c.ord LIMIT 1) FROM notes n ORDER BY n.id') : db.prepare('SELECT flds, tags, mid FROM notes ORDER BY id');
       let batch = [], more = st.step();
       while (more){
-        const [flds, tagStr, mid] = st.get(); notes++;
-        const f = String(flds).split('\x1f'), tags = parseTags(String(tagStr || '')), add = (a, b) => {
-          a = clean(a); b = clean(b); if (isBlank(a)){ if (isBlank(b)){ blank++; return; } a = b; b = ''; } batch.push(newCard(job.deckId, a, b, tags)); };
+        const [flds, tagStr, mid, did] = st.get(); notes++;
+        const f = String(flds).split('\x1f'), tags = parseTags(String(tagStr || '')), cat = catOf(did, tags), add = (a, b) => {
+          a = clean(a); b = clean(b); if (isBlank(a)){ if (isBlank(b)){ blank++; return; } a = b; b = ''; } batch.push(newCard(job.deckId, a, b, tags, cat)); };
         if (oldOcc.has(String(mid)) || /image-occlusion:/.test(f[0])) occ++;
         else {
           const rest = f.slice(1).filter(x => x.trim()), nums = clozeNums(f[0]);
@@ -1167,15 +1254,16 @@ async function importApkg(file){
         }
         more = st.step();
         if (batch.length >= 100 || notes % 100 === 0 || !more){
-          await putCards(batch); made += batch.length; batch = [];
+          await save(batch); batch = [];
           stat(`Phase 1/2: Importing cards ${fmt(notes)} / ${fmt(total)}`, notes/total); await nextTick(); check();
         }
       }
       st.free();
     } finally { db.close(); }
-    if (!made) throw oops(occ ? 'Every note in this deck is an image-occlusion note, which this app can’t import.' : 'No usable cards were found in this deck.');
+    if (!made && !matched) throw oops(occ ? 'Every note in this deck is an image-occlusion note, which this app can’t import.' : 'No usable cards were found in this deck.');
 
-    const list = [...wanted]; const need = list.reduce((a, [, m]) => a + m.size, 0), left = await freeSpace();
+    if (byTagOnly && cats.size > (made + matched) / 2) cats.clear(); // nearly every card has its own tag: not useful as categories
+    const have = new Set(await P((await tx('media')).objectStore('media').getAllKeys())), list = [...wanted].filter(([id]) => !have.has(id)); const need = list.reduce((a, [, m]) => a + m.size, 0), left = await freeSpace();
     if (left != null && need > left && !await ask({title:'Images may not fit', body:`The images need ${bytes(need)}, and this browser has about ${bytes(left)} free.`, ok:'Try anyway'})) throw CANCEL;
     let saved = 0, i = 0;
     if (list.length) stat(`Phase 2/2: Saving media 0 / ${fmt(list.length)}`, 0);
@@ -1190,7 +1278,12 @@ async function importApkg(file){
       saved += recs.length; stat(`Phase 2/2: Saving media ${fmt(i)} / ${fmt(list.length)}`, i/list.length); await nextTick();
     }
     check();
-    return [`${plural(made,'card')} from ${plural(notes - occ - blank,'note')}, with ${plural(saved,'image')}.`,
+    if (update){ // cards of yours that aren't in the file stay, without a category
+      for await (const b of eachBatch(job.deckId)){ const x = b.filter(c => c.cat === undefined); if (x.length) await putCards(x.map(c => ({...c, cat:''}))); }
+    }
+    cats.delete(''); await addCats(job.deckId, cats);
+    return [update ? `${plural(matched,'card')} matched and kept with your progress. ${plural(made,'new card')} added.` : `${plural(made,'card')} from ${plural(notes - occ - blank,'note')}, with ${plural(wanted.size,'image')}.`,
+      cats.size && `Sorted into ${cats.size === 1 ? '1 category' : fmt(cats.size) + ' categories'}${byTagOnly ? ', using each card’s first tag' : ''}.`,
       occ && `${plural(occ,'image-occlusion note')} skipped. This app can’t draw their masks.`,
       miss.size && `${plural(miss.size,'image')} referenced by cards could not be found in the file.`,
       mediaBad && 'The file’s image list could not be read, so no images were imported.',
